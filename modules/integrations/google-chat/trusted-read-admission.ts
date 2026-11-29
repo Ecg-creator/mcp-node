@@ -162,13 +162,18 @@ export async function prepareTrustedGoogleChatReadV1(
       grantedScopes,
       correlationId: intent.correlationId,
       wardenRequestRef: intent.wardenRequestRef,
-      now,
+      now: sources.now(),
     };
     const gate = evaluateGoogleChatReadGateV1(policy, request, verified.decision);
     if (!gate.permitted) return denied(gate.code);
     // This port is intentionally called only after a trusted Warden ALLOW.
     const evidence = await sources.reserveRiverEvidence({context: resolved, intent, verified});
-    if (!evidence || !verifyReservation(evidence, verified.decision, now, intent.correlationId)) {
+    const evidenceValidationTime = sources.now();
+    const finalGate = evaluateGoogleChatReadGateV1(
+      policy, { ...request, now: evidenceValidationTime }, verified.decision,
+    );
+    if (!finalGate.permitted) return denied(finalGate.code);
+    if (!evidence || !verifyReservation(evidence, verified.decision, evidenceValidationTime, intent.correlationId)) {
       return denied("river_reservation_or_checkpoint_invalid");
     }
     return {

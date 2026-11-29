@@ -218,3 +218,66 @@ describe("GEN-CON-GCHAT-001 read readiness without external effect", () => {
     expect(getReservationCalls()).toBe(0);
   });
 });
+
+it("timing: fresh River evidence ordered after admission begins", async () => {
+  const { sources } = buildSources();
+  const reserve = sources.reserveRiverEvidence;
+  let clock = now;
+  sources.now = () => clock;
+  sources.reserveRiverEvidence = async input => {
+    const bundle = await reserve(input);
+    bundle.reservation.reservedAt = "2026-11-21T09:00:01Z";
+    bundle.checkpoint.checkedAt = "2026-11-21T09:00:02Z";
+    clock = "2026-11-21T09:00:03Z";
+    return bundle;
+  };
+  const result = await prepareTrustedGoogleChatReadV1(sources, intent);
+  expect(result.ok).toBe(true);
+});
+it("timing: fresh Warden decision issued during lookup", async () => {
+  const { sources } = buildSources({
+    decision: {...decision, decidedAt:"2026-11-21T09:00:01Z"}
+  });
+  let clock = now;
+  sources.now = () => clock;
+  const getDecision = sources.getVerifiedWardenDecision;
+  sources.getVerifiedWardenDecision = async (...args) => {
+    const result = await getDecision(...args);
+    clock = "2026-11-21T09:00:02Z";
+    return result;
+  };
+  const reserve = sources.reserveRiverEvidence;
+  sources.reserveRiverEvidence = async input => {
+    const bundle = await reserve(input);
+    bundle.reservation.reservedAt = "2026-11-21T09:00:03Z";
+    bundle.checkpoint.checkedAt = "2026-11-21T09:00:04Z";
+    clock = "2026-11-21T09:00:05Z";
+    return bundle;
+  };
+  const result = await prepareTrustedGoogleChatReadV1(sources, intent);
+  expect(result.ok).toBe(true);
+});
+it("timing: checkpoint genuinely ahead of validation clock", async () => {
+  const { sources } = buildSources();
+  const reserve = sources.reserveRiverEvidence;
+  sources.reserveRiverEvidence = async input => {
+    const bundle = await reserve(input);
+    bundle.checkpoint.checkedAt = "2026-11-21T09:00:04Z";
+    return bundle;
+  };
+  expect(await prepareTrustedGoogleChatReadV1(sources, intent))
+    .toEqual({ok:false,code:"river_reservation_or_checkpoint_invalid"});
+});
+it("timing: Warden decision expires during River reservation", async () => {
+  const { sources } = buildSources();
+  const reserve = sources.reserveRiverEvidence;
+  let clock = now;
+  sources.now = () => clock;
+  sources.reserveRiverEvidence = async input => {
+    const evidence = await reserve(input);
+    clock = "2026-11-21T09:05:01Z";
+    return evidence;
+  };
+  expect(await prepareTrustedGoogleChatReadV1(sources, intent))
+    .toEqual({ok:false,code:"warden_decision_expired_or_invalid_time"});
+});
